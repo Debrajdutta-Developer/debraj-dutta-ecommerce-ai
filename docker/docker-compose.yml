@@ -1,0 +1,117 @@
+version: '3.8'
+
+services:
+  # MongoDB Database
+  mongodb:
+    image: mongo:7.0
+    container_name: debraj-mongodb
+    ports:
+      - "27017:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD: password
+      MONGO_INITDB_DATABASE: debraj_ecommerce
+    volumes:
+      - mongodb_data:/data/db
+    networks:
+      - debraj-network
+    healthcheck:
+      test: echo 'db.runCommand("ping").ok' | mongosh localhost:27017/test --quiet
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis Cache
+  redis:
+    image: redis:7.2
+    container_name: debraj-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - debraj-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Backend API Server
+  backend:
+    build:
+      context: ../backend
+      dockerfile: ../docker/Dockerfile.backend
+    container_name: debraj-backend
+    ports:
+      - "5000:5000"
+    environment:
+      NODE_ENV: development
+      PORT: 5000
+      MONGODB_URI: mongodb://admin:password@mongodb:27017/debraj_ecommerce?authSource=admin
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: your_jwt_secret_key
+      STRIPE_KEY: your_stripe_key
+      OPENAI_API_KEY: your_openai_key
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - debraj-network
+    volumes:
+      - ../backend:/app
+      - /app/node_modules
+    command: npm run dev
+
+  # Frontend Application
+  frontend:
+    build:
+      context: ../frontend
+      dockerfile: ../docker/Dockerfile.frontend
+    container_name: debraj-frontend
+    ports:
+      - "3000:3000"
+    environment:
+      NEXT_PUBLIC_API_URL: http://backend:5000
+      NEXT_PUBLIC_STRIPE_KEY: your_stripe_public_key
+    depends_on:
+      - backend
+    networks:
+      - debraj-network
+    volumes:
+      - ../frontend:/app
+      - /app/node_modules
+    command: npm run dev
+
+  # AI Services
+  ai-services:
+    build:
+      context: ../ai-services
+      dockerfile: ../docker/Dockerfile.ai
+    container_name: debraj-ai
+    ports:
+      - "5001:5001"
+    environment:
+      FLASK_ENV: development
+      OPENAI_API_KEY: your_openai_key
+      PINECONE_API_KEY: your_pinecone_key
+      MONGODB_URI: mongodb://admin:password@mongodb:27017/debraj_ecommerce?authSource=admin
+    depends_on:
+      - mongodb
+    networks:
+      - debraj-network
+    volumes:
+      - ../ai-services:/app
+    command: python app.py
+
+volumes:
+  mongodb_data:
+    driver: local
+  redis_data:
+    driver: local
+
+networks:
+  debraj-network:
+    driver: bridge
